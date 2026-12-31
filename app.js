@@ -1,0 +1,219 @@
+// The page: draws the grid, takes input, saves the game in this browser.
+{
+  const $ = id => document.getElementById(id);
+  const KEY = 'sudoku-game', LOOK = 'sudoku-look', LIMIT = 3;
+  const load = k => { try { return JSON.parse(localStorage.getItem(k)); } catch { return null; } };
+  const save = (k, v) => { try { localStorage.setItem(k, JSON.stringify(v)); } catch { /* private window */ } };
+
+  // game: level, puzzle, solution, val[81], marks[81] (bitmasks), past (undo steps), mistakes, time (ms)
+  let game = null, at = 40, pencil = false, making = false;
+
+  const board = $('board'), cells = [];
+  for (let r = 0; r < 9; r++) {
+    const row = document.createElement('div');
+    row.setAttribute('role', 'row');
+    for (let c = 0; c < 9; c++) {
+      const b = document.createElement('button'), i = r * 9 + c;
+      b.type = 'button';
+      b.setAttribute('role', 'gridcell');
+      b.base = [c === 8 ? 're' : c % 3 === 2 ? 'r' : '', r === 8 ? 'be' : r % 3 === 2 ? 'b' : ''].join(' ');
+      b.onclick = () => { at = i; draw(); };
+      row.append(b);
+      cells.push(b);
+    }
+    board.append(row);
+  }
+  for (let d = 1; d <= 9; d++) {
+    const b = document.createElement('button');
+    b.type = 'button';
+    b.textContent = d;
+    b.onclick = () => enter(d);
+    $('pad').append(b);
+  }
+
+  const digits = m => [1, 2, 3, 4, 5, 6, 7, 8, 9].filter(d => m >> (d - 1) & 1);
+  const solved = () => game && game.val.every((v, i) => v === game.solution[i]);
+
+  const failed = () => game && game.mistakes >= LIMIT;
+  const over = () => making || !game || solved() || failed();
+
+  function clock() {
+    const s = Math.floor(game.time / 1000), two = n => String(n).padStart(2, '0');
+    const h = Math.floor(s / 3600), m = Math.floor(s / 60) % 60;
+    return (h ? h + ':' + two(m) : m) + ':' + two(s % 60);
+  }
+
+  function draw() {
+    if (!game) return;
+    const done = solved(), chosen = game.val[at];
+    cells.forEach((b, i) => {
+      const v = game.val[i], given = game.puzzle[i] > 0, marks = digits(game.marks[i]);
+      const wrong = v > 0 && v !== game.solution[i];
+      b.className = [b.base, given && 'given', wrong && 'wrong',
+        i === at ? 'pick' : chosen && (v === chosen || !v && marks.includes(chosen)) ? 'same' : Sudoku.peers[at].includes(i) && 'near'].filter(Boolean).join(' ');
+      b.tabIndex = i === at ? 0 : -1;
+      b.setAttribute('aria-selected', i === at);
+      b.setAttribute('aria-label', `Row ${Math.floor(i / 9) + 1}, column ${i % 9 + 1}, ` +
+        (v ? v + (given ? ', given' : wrong ? ', wrong' : '') : marks.length ? 'pencilled ' + marks.join(' ') : 'empty'));
+      if (v || !marks.length) b.textContent = v || '';
+      else {
+        const m = document.createElement('span');
+        m.className = 'marks';
+        for (let d = 1; d <= 9; d++) {
+          const s = document.createElement('span');
+          s.textContent = marks.includes(d) ? d : '';
+          if (d === chosen && marks.includes(d)) s.className = 'hit';
+          m.append(s);
+        }
+        b.replaceChildren(m);
+      }
+    });
+    $('level').textContent = Sudoku.LEVELS[game.level].name;
+    $('mode').textContent = pencil ? 'on' : 'off';
+    $('pencil').setAttribute('aria-pressed', pencil);
+    document.body.classList.toggle('pencil', pencil);
+    $('undo').disabled = !game.past.length || done || failed();
+    $('status').textContent = done ? `Solved in ${clock()}. Well done!` : failed() ? 'Puzzle failed: 3 mistakes.' : `Mistakes: ${game.mistakes} of ${LIMIT}`;
+    $('time').textContent = clock();
+    $('time').hidden = done;
+  }
+
+  function change(val, marks) {
+    if (over() || game.puzzle[at]) return;
+    if (val === game.val[at] && marks === game.marks[at]) return;
+    // Every wrong number entered counts, and undoing it does not take the mistake back.
+    if (val && val !== game.val[at] && val !== game.solution[at]) game.mistakes++;
+    // A right number clears its pencil marks from the same row, column and box.
+    // The undo step remembers which squares had them.
+    const bit = val && val === game.solution[at] ? 1 << (val - 1) : 0;
+    const cleaned = Sudoku.peers[at].filter(i => game.marks[i] & bit);
+    game.past.push([at, game.val[at], game.marks[at], cleaned, bit]);
+    for (const i of cleaned) game.marks[i] &= ~bit;
+    game.val[at] = val;
+    game.marks[at] = marks;
+    save(KEY, game);
+    draw();
+    if (failed()) openPicker();
+  }
+  function enter(d) {
+    if (!game) return;
+    if (!pencil) change(game.val[at] === d ? 0 : d, game.marks[at]);
+    else if (!game.val[at]) change(0, game.marks[at] ^ 1 << (d - 1));
+  }
+  // The first erase removes a number and brings back its pencil marks; the next clears those.
+  const erase = () => game && change(0, game.val[at] ? game.marks[at] : 0);
+  function undo() {
+    if (over() || !game.past.length) return;
+    const [i, v, m, cleaned = [], bit = 0] = game.past.pop();
+    for (const c of cleaned) game.marks[c] |= bit;
+    game.val[i] = v;
+    game.marks[i] = m;
+    at = i;
+    save(KEY, game);
+    draw();
+  }
+  const flip = () => { pencil = !pencil; draw(); };
+
+  async function start(level) {
+    if (making) return;
+    making = true;
+    $('status').textContent = 'Making a puzzle…';
+    let made = null;
+    while (!made) {
+      await new Promise(r => setTimeout(r));
+      const until = performance.now() + 40;
+      while (!made && performance.now() < until) made = Sudoku.attempt(level);
+    }
+    making = false;
+    begin(made);
+  }
+  function begin({ level, puzzle, solution }) {
+    game = { level, puzzle, solution, val: puzzle.slice(), marks: Array(81).fill(0), past: [], mistakes: 0, time: 0 };
+    at = game.val.indexOf(0);
+    pencil = false;
+    save(KEY, game);
+    draw();
+  }
+
+  for (const [id, l] of Object.entries(Sudoku.LEVELS)) {
+    const b = document.createElement('button'), name = document.createElement('b'), about = document.createElement('span');
+    b.type = 'button';
+    name.textContent = l.name;
+    about.textContent = l.about;
+    b.append(name, about);
+    b.onclick = () => { $('picker').close(); start(id); };
+    $('levels').append(b);
+  }
+  function openPicker() {
+    if (making) return;
+    $('pick').textContent = failed() ? 'Puzzle failed' : 'New game';
+    $('warn').textContent = failed() ? 'That was your third mistake. Try again or pick a new puzzle.' : 'This replaces your current game.';
+    $('warn').hidden = !failed() && (!game || !game.past.length || solved());
+    $('cancel').textContent = failed() ? 'Look at the grid' : 'Keep playing';
+    $('picker').showModal();
+  }
+  $('new').onclick = openPicker;
+  $('restart').onclick = () => { $('picker').close(); begin(game); };
+  $('cancel').onclick = () => $('picker').close();
+  $('pencil').onclick = flip;
+  $('undo').onclick = undo;
+  $('erase').onclick = erase;
+
+  function look(l) {
+    document.documentElement.dataset.look = l;
+    $('theme').textContent = l === 'dark' ? 'Light' : 'Dark';
+    $('theme').setAttribute('aria-label', l === 'dark' ? 'Switch to light mode' : 'Switch to dark mode');
+  }
+  $('theme').onclick = () => {
+    const l = document.documentElement.dataset.look === 'dark' ? 'light' : 'dark';
+    look(l);
+    save(LOOK, l);
+  };
+
+  addEventListener('keydown', e => {
+    if ($('picker').open || !game) return;
+    const k = e.key.toLowerCase();
+    if (e.ctrlKey || e.metaKey) {
+      if (k === 'z') { e.preventDefault(); undo(); }
+      return;
+    }
+    if (e.altKey) return;
+    const r = Math.floor(at / 9), c = at % 9;
+    const to = { arrowup: (r + 8) % 9 * 9 + c, arrowdown: (r + 1) % 9 * 9 + c, arrowleft: r * 9 + (c + 8) % 9, arrowright: r * 9 + (c + 1) % 9 }[k];
+    if (to !== undefined) { at = to; draw(); cells[at].focus(); }
+    else if (/^[1-9]$/.test(k)) enter(+k);
+    else if (k === 'backspace' || k === 'delete' || k === '0') erase();
+    else if (k === 'p') flip();
+    else return;
+    e.preventDefault();
+  });
+
+  // The timer runs only while the game is on screen and unfinished. A long gap
+  // between ticks means the device slept, so it is not counted.
+  let last = performance.now(), ticks = 0;
+  setInterval(() => {
+    const now = performance.now(), gap = now - last;
+    last = now;
+    if (over() || document.hidden || $('picker').open || gap > 3000) return;
+    game.time += gap;
+    $('time').textContent = clock();
+    if (++ticks % 10 === 0) save(KEY, game);
+  }, 500);
+  document.addEventListener('visibilitychange', () => { if (document.hidden && game) save(KEY, game); });
+
+  // Lets the installed app open without internet. Not available in every place
+  // the page can be shown, and the game works without it.
+  if (location.protocol.startsWith('http')) {
+    try { navigator.serviceWorker?.register('sw.js').catch(() => {}); } catch { /* blocked here */ }
+  }
+
+  look(load(LOOK) === 'light' ? 'light' : 'dark');
+  const old = load(KEY);
+  if (old && Sudoku.LEVELS[old.level] && old.val?.length === 81) {
+    game = old;
+    game.mistakes ??= 0; // games saved before mistakes and time were counted
+    game.time ??= 0;
+    at = Math.max(0, game.val.indexOf(0));
+    draw();
+  } else start('easy');
+}
