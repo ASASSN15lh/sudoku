@@ -68,6 +68,8 @@
   }
 
   // --- Solving the way a person does. cand[c] is a bitmask, val[c] a digit.
+  // Each technique stops at its first find and notes it in s.why, for hints:
+  // cells (where the pattern is), bits (its digits) and units (its lines or boxes).
   function place(s, c, d) {
     s.val[c] = d; s.cand[c] = 0; s.left--;
     for (const p of peers[c]) s.cand[p] &= ~(1 << (d - 1));
@@ -87,23 +89,27 @@
     return false;
   }
   function locked(s) {
-    let hit = false;
     for (const u of units) for (let b = 1; b < 512; b <<= 1) {
       const at = u.filter(c => s.cand[c] & b);
       if (at.length < 2 || at.length > 3) continue;
-      for (const v of unitsOf[at[0]]) if (v !== u && at.every(c => v.includes(c)))
+      for (const v of unitsOf[at[0]]) if (v !== u && at.every(c => v.includes(c))) {
+        let hit = false;
         for (const c of v) if (!at.includes(c)) hit = drop(s, c, b) || hit;
+        if (hit) { s.why = { name: 'locked', cells: at, bits: b, units: [u, v] }; return true; }
+      }
     }
-    return hit;
+    return false;
   }
   function subsets(s, n) {
-    let hit = false;
     for (const u of units) {
       const open = u.filter(c => !s.val[c]);
       if (open.length <= n) continue;
       for (const set of combos(open.filter(c => bits[s.cand[c]] <= n), n)) {
         const m = set.reduce((a, c) => a | s.cand[c], 0);
-        if (bits[m] === n) for (const c of open) if (!set.includes(c)) hit = drop(s, c, m) || hit;
+        if (bits[m] !== n) continue;
+        let hit = false;
+        for (const c of open) if (!set.includes(c)) hit = drop(s, c, m) || hit;
+        if (hit) { s.why = { name: 'naked', cells: set, bits: m, units: [u] }; return true; }
       }
       const ds = [];
       for (let b = 1; b < 512; b <<= 1) {
@@ -112,11 +118,13 @@
       }
       for (const set of combos(ds, n)) {
         const m = set.reduce((a, b) => a | b, 0), at = open.filter(c => s.cand[c] & m);
-        if (at.length === n) for (const c of at) hit = drop(s, c, ALL & ~m) || hit;
+        if (at.length !== n) continue;
+        let hit = false;
+        for (const c of at) hit = drop(s, c, ALL & ~m) || hit;
+        if (hit) { s.why = { name: 'hidden', cells: at, bits: m, units: [u] }; return true; }
       }
-      if (hit) return true;
     }
-    return hit;
+    return false;
   }
   function fish(s, n) { // X-wing (2) and swordfish (3)
     for (let b = 1; b < 512; b <<= 1) for (const byRow of [true, false]) {
@@ -133,7 +141,14 @@
         let hit = false;
         for (let l = 0; l < 9; l++) if (!set.some(x => x[0] === l))
           for (let k = 0; k < 9; k++) if (m >> k & 1) hit = drop(s, cell(l, k), b) || hit;
-        if (hit) return true;
+        if (hit) {
+          const across = [...Array(9).keys()].filter(k => m >> k & 1);
+          s.why = {
+            name: 'fish', bits: b, byRow, lines: set.map(x => x[0]), across,
+            cells: set.flatMap(([l]) => across.map(k => cell(l, k))).filter(c => s.cand[c] & b)
+          };
+          return true;
+        }
       }
     }
     return false;
@@ -146,7 +161,7 @@
         if (bits[z] !== 1 || z & s.cand[p] || (s.cand[a] | s.cand[b]) !== (s.cand[p] | z)) continue;
         let hit = false;
         for (const c of peers[a]) if (c !== b && peers[b].includes(c)) hit = drop(s, c, z) || hit;
-        if (hit) return true;
+        if (hit) { s.why = { name: 'wing', cells: [p, a, b], bits: z }; return true; }
       }
     }
     return false;
@@ -166,7 +181,7 @@
       const t = { val: s.val.slice(), cand: s.cand.slice(), left: s.left };
       place(t, c, d);
       while (!broken(t) && singles(t));
-      if (broken(t)) return drop(s, c, 1 << (d - 1));
+      if (broken(t)) { s.why = { name: 'whatif', cells: [c], bits: 1 << (d - 1) }; return drop(s, c, 1 << (d - 1)); }
     }
     return false;
   }
@@ -189,6 +204,20 @@
       return { tier: 4, val: s.val };
     }
     return { tier: top, val: s.val };
+  }
+
+  // Candidates for a grid, going by the numbers in it alone.
+  function legal(val) {
+    const s = { val: Array(81).fill(0), cand: Array(81).fill(ALL), left: 81 };
+    val.forEach((d, c) => { if (d) place(s, c, d); });
+    return s;
+  }
+  // The easiest step that rules out candidates: { ...why, removed: [[cell, bits]] }
+  function eliminate(s) {
+    const before = s.cand.slice();
+    for (const tier of TIERS.slice(1)) for (const f of tier) if (f(s))
+      return { ...s.why, removed: before.map((m, c) => [c, m & ~s.cand[c]]).filter(x => x[1]) };
+    return null;
   }
 
   const LEVELS = {
@@ -214,6 +243,6 @@
     return grade(puzzle).tier === tier ? { level: id, puzzle, solution } : null;
   }
 
-  const api = { LEVELS, attempt, grade, search, peers };
+  const api = { LEVELS, attempt, grade, search, peers, units, legal, eliminate };
   if (typeof module !== 'undefined') module.exports = api; else root.Sudoku = api;
 })(this);

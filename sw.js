@@ -1,7 +1,7 @@
 // Keeps a copy of the game on the device. Online, it takes the newest files;
 // offline or after 3 seconds without an answer, it uses the copy.
-const CACHE = 'sudoku-v1';
-const FILES = ['./', 'index.html', 'style.css', 'engine.js', 'app.js', 'manifest.webmanifest', 'icon-192.png', 'icon-512.png'];
+const CACHE = 'sudoku-v2';
+const FILES = ['./', 'index.html', 'style.css', 'engine.js', 'hint.js', 'app.js', 'manifest.webmanifest', 'icon-192.png', 'icon-512.png'];
 
 self.addEventListener('install', e => {
   e.waitUntil(caches.open(CACHE).then(c => c.addAll(FILES)).then(() => self.skipWaiting()));

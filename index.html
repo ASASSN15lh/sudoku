@@ -3,7 +3,7 @@
 <head>
 <meta charset="utf-8">
 <title>Sudoku</title>
-<meta name="claude:search" content="A free sudoku game without ads. The player picks one of five levels, from Easy to Extreme, fills in the 9 by 9 grid, and can pencil several small numbers into a square. Wrong numbers turn red and the third mistake fails the puzzle, and a timer shows how long it takes. It opens in dark mode, with a white grid and numbers on dark grey, and has a light mode.">
+<meta name="claude:search" content="A free sudoku game without ads. The player picks one of five levels, from Easy to Extreme, fills in the 9 by 9 grid, and can pencil several small numbers into a square. Wrong numbers turn red and the third mistake fails the puzzle, and a timer shows how long it takes. A hint button explains the next logical step, working from the pencil marks. It opens in dark mode, with a white grid and numbers on dark grey, and has a light mode.">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <meta name="theme-color" content="#2b2b2b">
 <link rel="manifest" href="manifest.webmanifest">
@@ -25,13 +25,19 @@
       <button id="pencil" type="button" aria-pressed="false" aria-keyshortcuts="P">Pencil: <span id="mode">off</span><kbd>P</kbd></button>
       <button id="undo" type="button">Undo</button>
       <button id="erase" type="button">Erase</button>
+      <button id="ask" type="button" aria-keyshortcuts="H">Hint</button>
     </div>
     <div id="pad"></div>
     <div class="info">
       <p id="status" role="status"></p>
       <span id="time" role="timer" aria-label="Time played"></span>
     </div>
-    <p class="keys">Keyboard: arrows to move, 1 to 9 to fill in, P for pencil, Backspace to erase, Ctrl+Z to undo.</p>
+    <div id="hint" hidden>
+      <p id="hint-text" role="status"></p>
+      <button id="hint-do" type="button"></button>
+      <button id="hint-close" type="button">Close</button>
+    </div>
+    <p class="keys">Keyboard: arrows to move, 1 to 9 to fill in, P for pencil, H for a hint, Backspace to erase, Ctrl+Z to undo.</p>
   </section>
 </main>
 <dialog id="picker" aria-labelledby="pick">
@@ -42,6 +48,7 @@
   <button id="cancel" type="button">Keep playing</button>
 </dialog>
 <script src="engine.js"></script>
+<script src="hint.js"></script>
 <script src="app.js"></script>
 </body>
 </html>

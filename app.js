@@ -5,8 +5,9 @@
   const load = k => { try { return JSON.parse(localStorage.getItem(k)); } catch { return null; } };
   const save = (k, v) => { try { localStorage.setItem(k, JSON.stringify(v)); } catch { /* private window */ } };
 
-  // game: level, puzzle, solution, val[81], marks[81] (bitmasks), past (undo steps), mistakes, time (ms)
+  // game: level, puzzle, solution, val[81], marks[81] (bitmasks), past (undo steps), mistakes, time (ms), hints
   let game = null, at = 40, pencil = false, making = false;
+  let hint = null, shown = false; // the open hint, and whether its answer is showing
 
   const board = $('board'), cells = [];
   for (let r = 0; r < 9; r++) {
@@ -45,11 +46,13 @@
 
   function draw() {
     if (!game) return;
+    const look = hint ? (shown ? hint.cells : hint.area) : [], aim = hint && shown ? hint.aim : [];
+    const out = new Map(hint && shown ? hint.removed : []);
     const done = solved(), chosen = game.val[at];
     cells.forEach((b, i) => {
       const v = game.val[i], given = game.puzzle[i] > 0, marks = digits(game.marks[i]);
       const wrong = v > 0 && v !== game.solution[i];
-      b.className = [b.base, given && 'given', wrong && 'wrong',
+      b.className = [b.base, given && 'given', wrong && 'wrong', look.includes(i) && 'look', aim.includes(i) && 'aim',
         i === at ? 'pick' : chosen && (v === chosen || !v && marks.includes(chosen)) ? 'same' : Sudoku.peers[at].includes(i) && 'near'].filter(Boolean).join(' ');
       b.tabIndex = i === at ? 0 : -1;
       b.setAttribute('aria-selected', i === at);
@@ -63,6 +66,7 @@
           const s = document.createElement('span');
           s.textContent = marks.includes(d) ? d : '';
           if (d === chosen && marks.includes(d)) s.className = 'hit';
+          if (marks.includes(d) && out.get(i) >> (d - 1) & 1) s.className = 'out';
           m.append(s);
         }
         b.replaceChildren(m);
@@ -73,14 +77,22 @@
     $('pencil').setAttribute('aria-pressed', pencil);
     document.body.classList.toggle('pencil', pencil);
     $('undo').disabled = !game.past.length || done || failed();
-    $('status').textContent = done ? `Solved in ${clock()}. Well done!` : failed() ? 'Puzzle failed: 3 mistakes.' : `Mistakes: ${game.mistakes} of ${LIMIT}`;
+    $('status').textContent = done ? `Solved in ${clock()}${game.hints ? ` with ${game.hints} hint${game.hints > 1 ? 's' : ''}` : ''}. Well done!` : failed() ? 'Puzzle failed: 3 mistakes.' : `Mistakes: ${game.mistakes} of ${LIMIT}`;
     $('time').textContent = clock();
     $('time').hidden = done;
+    $('ask').disabled = done || failed();
+    $('hint').hidden = !hint;
+    if (hint) {
+      const text = shown ? hint.full : hint.nudge;
+      if ($('hint-text').textContent !== text) $('hint-text').textContent = text;
+      $('hint-do').textContent = shown ? hint.action : 'Show me';
+    }
   }
 
   function change(val, marks) {
     if (over() || game.puzzle[at]) return;
     if (val === game.val[at] && marks === game.marks[at]) return;
+    hint = null;
     // Every wrong number entered counts, and undoing it does not take the mistake back.
     if (val && val !== game.val[at] && val !== game.solution[at]) game.mistakes++;
     // A right number clears its pencil marks from the same row, column and box.
@@ -104,14 +116,46 @@
   const erase = () => game && change(0, game.val[at] ? game.marks[at] : 0);
   function undo() {
     if (over() || !game.past.length) return;
-    const [i, v, m, cleaned = [], bit = 0] = game.past.pop();
+    hint = null;
+    const [i, v, m, cleaned = [], bit = 0, all] = game.past.pop();
     for (const c of cleaned) game.marks[c] |= bit;
+    if (all) game.marks = all; // a hint changed several squares at once
     game.val[i] = v;
     game.marks[i] = m;
     at = i;
     save(KEY, game);
     draw();
   }
+  function ask() {
+    if (over() || hint) return;
+    hint = Hint.next(game);
+    shown = false;
+    game.hints++;
+    save(KEY, game);
+    draw();
+    $('hint').scrollIntoView({ block: 'nearest' });
+  }
+  // First press shows the reasoning, the second carries it out.
+  function follow() {
+    if (over() || !hint) return;
+    const h = hint;
+    if (!shown) {
+      shown = true;
+      draw();
+      $('hint').scrollIntoView({ block: 'nearest' });
+      return;
+    }
+    if (h.cell !== undefined) at = h.cell;
+    if (h.marks) {
+      game.past.push([at, game.val[at], game.marks[at], [], 0, game.marks]);
+      game.marks = h.marks;
+      hint = null;
+      save(KEY, game);
+      draw();
+    } else change(h.val, game.marks[at]);
+  }
+  const dismiss = () => { hint = null; draw(); };
+
   const flip = () => { pencil = !pencil; draw(); };
 
   async function start(level) {
@@ -128,9 +172,10 @@
     begin(made);
   }
   function begin({ level, puzzle, solution }) {
-    game = { level, puzzle, solution, val: puzzle.slice(), marks: Array(81).fill(0), past: [], mistakes: 0, time: 0 };
+    game = { level, puzzle, solution, val: puzzle.slice(), marks: Array(81).fill(0), past: [], mistakes: 0, time: 0, hints: 0 };
     at = game.val.indexOf(0);
     pencil = false;
+    hint = null;
     save(KEY, game);
     draw();
   }
@@ -158,6 +203,9 @@
   $('pencil').onclick = flip;
   $('undo').onclick = undo;
   $('erase').onclick = erase;
+  $('ask').onclick = ask;
+  $('hint-do').onclick = follow;
+  $('hint-close').onclick = dismiss;
 
   function look(l) {
     document.documentElement.dataset.look = l;
@@ -184,6 +232,8 @@
     else if (/^[1-9]$/.test(k)) enter(+k);
     else if (k === 'backspace' || k === 'delete' || k === '0') erase();
     else if (k === 'p') flip();
+    else if (k === 'h') hint ? follow() : ask();
+    else if (k === 'escape' && hint) dismiss();
     else return;
     e.preventDefault();
   });
@@ -213,6 +263,7 @@
     game = old;
     game.mistakes ??= 0; // games saved before mistakes and time were counted
     game.time ??= 0;
+    game.hints ??= 0;
     at = Math.max(0, game.val.indexOf(0));
     draw();
   } else start('easy');
