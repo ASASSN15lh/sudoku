@@ -3,7 +3,7 @@
 <head>
 <meta charset="utf-8">
 <title>Sudoku</title>
-<meta name="claude:search" content="A free sudoku game without ads. The player picks one of five levels, from Easy to Extreme, fills in the 9 by 9 grid, and can pencil several small numbers into a square. Wrong numbers turn red and the third mistake fails the puzzle, and a timer shows how long it takes. A hint button explains the next logical step, working from the pencil marks. It opens in dark mode, with a white grid and numbers on dark grey, and has a light mode.">
+<meta name="claude:search" content="A free sudoku game without ads. The player picks one of five levels, from Easy to Extreme, fills in the 9 by 9 grid, and can pencil several small numbers into a square, or the same number into several squares at once. Wrong numbers turn red and the third mistake fails the puzzle, and a timer shows how long it takes. A hint button explains the next logical step, working from the pencil marks. It opens in dark mode, with a white grid and numbers on dark grey, and has a light mode.">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <meta name="theme-color" content="#2b2b2b">
 <link rel="manifest" href="manifest.webmanifest">
@@ -19,7 +19,7 @@
     <button id="theme" type="button"></button>
     <button id="new" type="button">New game</button>
   </header>
-  <div id="board" role="grid" aria-label="Sudoku grid"></div>
+  <div id="board" role="grid" aria-label="Sudoku grid" aria-multiselectable="true"></div>
   <section id="controls" aria-label="Controls">
     <div class="tools">
       <button id="pencil" type="button" aria-pressed="false" aria-keyshortcuts="P">Pencil: <span id="mode">off</span><kbd>P</kbd></button>
@@ -32,12 +32,16 @@
       <p id="status" role="status"></p>
       <span id="time" role="timer" aria-label="Time played"></span>
     </div>
+    <div id="multi" hidden>
+      <p id="multi-text" role="status"></p>
+      <button id="multi-done" type="button">Done</button>
+    </div>
     <div id="hint" hidden>
       <p id="hint-text" role="status"></p>
       <button id="hint-do" type="button"></button>
       <button id="hint-close" type="button">Close</button>
     </div>
-    <p class="keys">Keyboard: arrows to move, 1 to 9 to fill in, P for pencil, H for a hint, Backspace to erase, Ctrl+Z to undo.</p>
+    <p class="keys">Keyboard: arrows to move, 1 to 9 to fill in, P for pencil, H for a hint, Backspace to erase, Ctrl+Z to undo. Ctrl+click several squares to pencil the same number into all of them.</p>
   </section>
 </main>
 <dialog id="picker" aria-labelledby="pick">

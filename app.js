@@ -9,6 +9,10 @@
   let game = null, at = 40, pencil = false, making = false;
   let hint = null, shown = false; // the open hint, and whether its answer is showing
 
+  // Squares selected together for pencilling. tapping: a long hold started the
+  // selection, so plain taps add and remove squares until Done.
+  let group = new Set(), tapping = false;
+
   const board = $('board'), cells = [];
   for (let r = 0; r < 9; r++) {
     const row = document.createElement('div');
@@ -18,12 +22,39 @@
       b.type = 'button';
       b.setAttribute('role', 'gridcell');
       b.base = [c === 8 ? 're' : c % 3 === 2 ? 'r' : '', r === 8 ? 'be' : r % 3 === 2 ? 'b' : ''].join(' ');
-      b.onclick = () => { at = i; draw(); };
+      let timer = 0, held = false, from = null;
+      const stop = () => clearTimeout(timer);
+      b.onpointerdown = e => {
+        held = false;
+        if (e.pointerType === 'mouse') return;
+        from = [e.clientX, e.clientY];
+        stop();
+        timer = setTimeout(() => {
+          held = true;
+          if (!tapping) group.clear();
+          toggle(i, true);
+          try { navigator.vibrate?.(20); } catch { /* not allowed here */ }
+        }, 400);
+      };
+      b.onpointermove = e => { if (from && Math.hypot(e.clientX - from[0], e.clientY - from[1]) > 10) stop(); };
+      b.onpointerup = b.onpointercancel = b.onpointerleave = stop;
+      b.onclick = e => {
+        if (held) { held = false; return; } // the end of a long hold
+        if (tapping) return toggle(i, true);
+        if (e.ctrlKey || e.metaKey) {
+          if (!group.size && game && !game.val[at] && at !== i) group.add(at);
+          return toggle(i, false);
+        }
+        group.clear();
+        at = i;
+        draw();
+      };
       row.append(b);
       cells.push(b);
     }
     board.append(row);
   }
+  board.oncontextmenu = e => e.preventDefault(); // a long hold would open a menu
   for (let d = 1; d <= 9; d++) {
     const b = document.createElement('button');
     b.type = 'button';
@@ -57,9 +88,9 @@
       const v = game.val[i], given = game.puzzle[i] > 0, marks = digits(game.marks[i]);
       const wrong = v > 0 && v !== game.solution[i];
       b.className = [b.base, given && 'given', wrong && 'wrong', look.includes(i) && 'look', aim.includes(i) && 'aim',
-        i === at ? 'pick' : chosen && (v === chosen || !v && marks.includes(chosen)) ? 'same' : Sudoku.peers[at].includes(i) && 'near'].filter(Boolean).join(' ');
+        group.size ? group.has(i) && 'pick' : i === at ? 'pick' : chosen && (v === chosen || !v && marks.includes(chosen)) ? 'same' : Sudoku.peers[at].includes(i) && 'near'].filter(Boolean).join(' ');
       b.tabIndex = i === at ? 0 : -1;
-      b.setAttribute('aria-selected', i === at);
+      b.setAttribute('aria-selected', group.size ? group.has(i) : i === at);
       b.setAttribute('aria-label', `Row ${Math.floor(i / 9) + 1}, column ${i % 9 + 1}, ` +
         (v ? v + (given ? ', given' : wrong ? ', wrong' : '') : marks.length ? 'pencilled ' + marks.join(' ') : 'empty'));
       if (v || !marks.length) b.textContent = v || '';
@@ -79,7 +110,9 @@
     $('level').textContent = Sudoku.LEVELS[game.level].name;
     $('mode').textContent = pencil ? 'on' : 'off';
     $('pencil').setAttribute('aria-pressed', pencil);
-    document.body.classList.toggle('pencil', pencil);
+    document.body.classList.toggle('pencil', pencil || group.size > 0);
+    $('multi').hidden = !group.size;
+    $('multi-text').textContent = `${group.size} square${group.size > 1 ? 's' : ''} selected. Numbers are pencilled into all of them.`;
     $('undo').disabled = !game.past.some(undoable) || done || failed();
     $('status').textContent = done ? `Solved in ${clock()}${game.hints ? ` with ${game.hints} hint${game.hints > 1 ? 's' : ''}` : ''}. Well done!` : failed() ? 'Puzzle failed: 3 mistakes.' : `Mistakes: ${game.mistakes} of ${LIMIT}`;
     [...$('pad').children].forEach((b, i) => { b.disabled = finished(i + 1); });
@@ -92,6 +125,32 @@
       if ($('hint-text').textContent !== text) $('hint-text').textContent = text;
       $('hint-do').textContent = shown ? hint.action : 'Show me';
     }
+  }
+
+  // Only empty squares can hold pencil marks, so only those can join.
+  function toggle(i, byTouch) {
+    if (over() || game.val[i]) return;
+    hint = null;
+    if (group.has(i)) group.delete(i); else group.add(i);
+    tapping = byTouch && group.size > 0;
+    at = group.has(i) || !group.size ? i : [...group].pop();
+    if (!tapping && group.size === 1) group.clear(); // back to one plain square
+    draw();
+  }
+  function ungroup() {
+    group.clear();
+    tapping = false;
+  }
+  // Changes the marks of every selected square as one undo step.
+  function markAll(to) {
+    if (over()) return;
+    const marks = game.marks.map((m, i) => group.has(i) && !game.val[i] ? to(m) : m);
+    if (marks.every((m, i) => m === game.marks[i])) return;
+    hint = null;
+    game.past.push([at, game.val[at], game.marks[at], null, null, game.marks]);
+    game.marks = marks;
+    save(KEY, game);
+    draw();
   }
 
   function change(val, marks) {
@@ -112,11 +171,15 @@
   }
   function enter(d) {
     if (!game || finished(d)) return;
+    if (group.size) {
+      const bit = 1 << (d - 1), all = [...group].every(i => game.val[i] || game.marks[i] & bit);
+      return markAll(m => all ? m & ~bit : m | bit);
+    }
     if (!pencil) change(game.val[at] === d ? 0 : d, game.marks[at]);
     else if (!game.val[at]) change(0, game.marks[at] ^ 1 << (d - 1));
   }
   // The first erase removes a number and brings back its pencil marks; the next clears those.
-  const erase = () => game && change(0, game.val[at] ? game.marks[at] : 0);
+  const erase = () => group.size ? markAll(() => 0) : game && change(0, game.val[at] ? game.marks[at] : 0);
   function undo() {
     if (over()) return;
     hint = null;
@@ -134,13 +197,14 @@
       game.val.forEach((d, c) => {
         if (locked(c) && !game.puzzle[c]) for (const p of Sudoku.peers[c]) game.marks[p] &= ~(1 << (d - 1));
       });
-      at = i;
+      if (!group.size) at = i;
     }
     save(KEY, game);
     draw();
   }
   function ask() {
     if (over() || hint) return;
+    ungroup();
     hint = Hint.next(game);
     shown = false;
     game.hints++;
@@ -188,6 +252,7 @@
     game = { level, puzzle, solution, val: puzzle.slice(), marks: Array(81).fill(0), past: [], mistakes: 0, time: 0, hints: 0 };
     at = game.val.indexOf(0);
     pencil = false;
+    ungroup();
     hint = null;
     save(KEY, game);
     draw();
@@ -219,6 +284,7 @@
   $('ask').onclick = ask;
   $('hint-do').onclick = follow;
   $('hint-close').onclick = dismiss;
+  $('multi-done').onclick = () => { ungroup(); draw(); };
 
   function look(l) {
     document.documentElement.dataset.look = l;
@@ -241,12 +307,13 @@
     if (e.altKey) return;
     const r = Math.floor(at / 9), c = at % 9;
     const to = { arrowup: (r + 8) % 9 * 9 + c, arrowdown: (r + 1) % 9 * 9 + c, arrowleft: r * 9 + (c + 8) % 9, arrowright: r * 9 + (c + 1) % 9 }[k];
-    if (to !== undefined) { at = to; draw(); cells[at].focus(); }
+    if (to !== undefined) { ungroup(); at = to; draw(); cells[at].focus(); }
     else if (/^[1-9]$/.test(k)) enter(+k);
     else if (k === 'backspace' || k === 'delete' || k === '0') erase();
     else if (k === 'p') flip();
     else if (k === 'h') hint ? follow() : ask();
     else if (k === 'escape' && hint) dismiss();
+    else if (k === 'escape' && group.size) { ungroup(); draw(); }
     else return;
     e.preventDefault();
   });
