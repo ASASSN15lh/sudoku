@@ -36,6 +36,10 @@
   const solved = () => game && game.val.every((v, i) => v === game.solution[i]);
 
   const failed = () => game && game.mistakes >= LIMIT;
+  // A right number, given or entered, can't be changed any more.
+  const locked = i => game.val[i] > 0 && game.val[i] === game.solution[i];
+  const finished = d => game.val.filter((v, i) => v === d && locked(i)).length === 9;
+  const undoable = step => step[5] || !locked(step[0]);
   const over = () => making || !game || solved() || failed();
 
   function clock() {
@@ -76,8 +80,9 @@
     $('mode').textContent = pencil ? 'on' : 'off';
     $('pencil').setAttribute('aria-pressed', pencil);
     document.body.classList.toggle('pencil', pencil);
-    $('undo').disabled = !game.past.length || done || failed();
+    $('undo').disabled = !game.past.some(undoable) || done || failed();
     $('status').textContent = done ? `Solved in ${clock()}${game.hints ? ` with ${game.hints} hint${game.hints > 1 ? 's' : ''}` : ''}. Well done!` : failed() ? 'Puzzle failed: 3 mistakes.' : `Mistakes: ${game.mistakes} of ${LIMIT}`;
+    [...$('pad').children].forEach((b, i) => { b.disabled = finished(i + 1); });
     $('time').textContent = clock();
     $('time').hidden = done;
     $('ask').disabled = done || failed();
@@ -90,17 +95,15 @@
   }
 
   function change(val, marks) {
-    if (over() || game.puzzle[at]) return;
+    if (over() || locked(at)) return;
     if (val === game.val[at] && marks === game.marks[at]) return;
     hint = null;
     // Every wrong number entered counts, and undoing it does not take the mistake back.
     if (val && val !== game.val[at] && val !== game.solution[at]) game.mistakes++;
     // A right number clears its pencil marks from the same row, column and box.
-    // The undo step remembers which squares had them.
     const bit = val && val === game.solution[at] ? 1 << (val - 1) : 0;
-    const cleaned = Sudoku.peers[at].filter(i => game.marks[i] & bit);
-    game.past.push([at, game.val[at], game.marks[at], cleaned, bit]);
-    for (const i of cleaned) game.marks[i] &= ~bit;
+    game.past.push([at, game.val[at], game.marks[at]]);
+    for (const i of Sudoku.peers[at]) game.marks[i] &= ~bit;
     game.val[at] = val;
     game.marks[at] = marks;
     save(KEY, game);
@@ -108,21 +111,31 @@
     if (failed()) openPicker();
   }
   function enter(d) {
-    if (!game) return;
+    if (!game || finished(d)) return;
     if (!pencil) change(game.val[at] === d ? 0 : d, game.marks[at]);
     else if (!game.val[at]) change(0, game.marks[at] ^ 1 << (d - 1));
   }
   // The first erase removes a number and brings back its pencil marks; the next clears those.
   const erase = () => game && change(0, game.val[at] ? game.marks[at] : 0);
   function undo() {
-    if (over() || !game.past.length) return;
+    if (over()) return;
     hint = null;
-    const [i, v, m, cleaned = [], bit = 0, all] = game.past.pop();
-    for (const c of cleaned) game.marks[c] |= bit;
-    if (all) game.marks = all; // a hint changed several squares at once
-    game.val[i] = v;
-    game.marks[i] = m;
-    at = i;
+    const state = () => JSON.stringify([game.val, game.marks]), before = state();
+    // Steps in squares that are locked by now are passed over.
+    while (game.past.length && state() === before) {
+      const step = game.past.pop(), [i, v, m, , , all] = step;
+      if (!undoable(step)) continue;
+      if (all) game.marks = all.slice(); // a hint changed several squares at once
+      else {
+        game.val[i] = v;
+        game.marks[i] = m;
+      }
+      // Old marks must not come back where a number entered since rules them out.
+      game.val.forEach((d, c) => {
+        if (locked(c) && !game.puzzle[c]) for (const p of Sudoku.peers[c]) game.marks[p] &= ~(1 << (d - 1));
+      });
+      at = i;
+    }
     save(KEY, game);
     draw();
   }
@@ -147,7 +160,7 @@
     }
     if (h.cell !== undefined) at = h.cell;
     if (h.marks) {
-      game.past.push([at, game.val[at], game.marks[at], [], 0, game.marks]);
+      game.past.push([at, game.val[at], game.marks[at], null, null, game.marks]);
       game.marks = h.marks;
       hint = null;
       save(KEY, game);
@@ -193,7 +206,7 @@
     if (making) return;
     $('pick').textContent = failed() ? 'Puzzle failed' : 'New game';
     $('warn').textContent = failed() ? 'That was your third mistake. Try again or pick a new puzzle.' : 'This replaces your current game.';
-    $('warn').hidden = !failed() && (!game || !game.past.length || solved());
+    $('warn').hidden = !failed() && (!game || solved() || !game.past.length && game.val.every((v, i) => v === game.puzzle[i]));
     $('cancel').textContent = failed() ? 'Look at the grid' : 'Keep playing';
     $('picker').showModal();
   }
