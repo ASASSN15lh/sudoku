@@ -300,6 +300,8 @@
   addEventListener('keydown', e => {
     if ($('picker').open || !game) return;
     const k = e.key.toLowerCase();
+    // The top row by position, since on AZERTY those keys give & é " and so on without Shift.
+    const top = /^Digit(\d)$/.exec(e.code)?.[1];
     if (e.ctrlKey || e.metaKey) {
       if (k === 'z') { e.preventDefault(); undo(); }
       return;
@@ -308,8 +310,8 @@
     const r = Math.floor(at / 9), c = at % 9;
     const to = { arrowup: (r + 8) % 9 * 9 + c, arrowdown: (r + 1) % 9 * 9 + c, arrowleft: r * 9 + (c + 8) % 9, arrowright: r * 9 + (c + 1) % 9 }[k];
     if (to !== undefined) { ungroup(); at = to; draw(); cells[at].focus(); }
-    else if (/^[1-9]$/.test(k)) enter(+k);
-    else if (k === 'backspace' || k === 'delete' || k === '0') erase();
+    else if (top > 0 || /^[1-9]$/.test(k)) enter(+(top || k));
+    else if (k === 'backspace' || k === 'delete' || k === '0' || top === '0') erase();
     else if (k === 'p') flip();
     else if (k === 'h') hint ? follow() : ask();
     else if (k === 'escape' && hint) dismiss();
